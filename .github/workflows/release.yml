@@ -1,0 +1,102 @@
+name: Release
+
+# Pushing a tag like v1.0.0 builds the release binaries on GitHub's runners and
+# attaches them to the release. Run it by hand (workflow_dispatch) to check that
+# the build still works without publishing anything.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Same tags as build.sh: novpn replaces radiance's TUN inbound with the local
+  # SOCKS/HTTP one, the rest pull in the transports Lantern's servers use.
+  GO_TAGS: with_gvisor,with_quic,with_wireguard,with_utls,with_grpc,novpn
+
+jobs:
+  build:
+    name: ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux needs cgo: radiance's CNAME resolver is cgo-only.
+          - goos: linux
+            goarch: amd64
+            cgo: "1"
+          - goos: linux
+            goarch: arm64
+            cgo: "1"
+            cc: aarch64-linux-gnu-gcc
+          # Windows uses the pure-Go resolver path.
+          - goos: windows
+            goarch: amd64
+            cgo: "0"
+          - goos: windows
+            goarch: arm64
+            cgo: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross C toolchain
+        if: matrix.cc == 'aarch64-linux-gnu-gcc'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: ${{ matrix.cgo }}
+          CC: ${{ matrix.cc }}
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('dev-{0}', github.sha) }}
+        run: |
+          set -euo pipefail
+          ext=""
+          if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
+          name="lantern-proxy-${GOOS}-${GOARCH}${ext}"
+          mkdir -p dist
+          go build -tags "$GO_TAGS" -trimpath \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o "dist/${name}" ./cmd/lantern-proxy
+          ls -lh "dist/${name}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/* \
+            --repo "$REPO" \
+            --title "$TAG" \
+            --generate-notes
