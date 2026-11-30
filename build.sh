@@ -35,10 +35,10 @@ build_target() {
 
   if [ "$os" = "linux" ]; then
     cgo=1
-    local cc
+    local cc cxx
     case "$arch" in
-      amd64) cc="${CC:-gcc}" ;;
-      arm64) cc="${CC:-aarch64-linux-gnu-gcc}" ;;
+      amd64) cc="${CC:-gcc}"; cxx="${CXX:-g++}" ;;
+      arm64) cc="${CC:-aarch64-linux-gnu-gcc}"; cxx="${CXX:-aarch64-linux-gnu-g++}" ;;
       *)
         echo "skipping ${os}/${arch}: unsupported architecture"
         return 0
@@ -48,7 +48,13 @@ build_target() {
       echo "skipping ${os}/${arch}: cgo needs a C compiler (${cc} not found)"
       return 0
     fi
-    env+=(CC="$cc")
+    # cgo also links the C objects with a C++ driver, which defaults to the
+    # host compiler unless CXX is set alongside CC.
+    if ! command -v "$cxx" >/dev/null 2>&1; then
+      echo "skipping ${os}/${arch}: cgo needs a C++ compiler (${cxx} not found)"
+      return 0
+    fi
+    env+=(CC="$cc" CXX="$cxx")
   fi
 
   local ext=""

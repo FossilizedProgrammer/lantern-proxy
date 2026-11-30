@@ -32,6 +32,7 @@ jobs:
             goarch: arm64
             cgo: "1"
             cc: aarch64-linux-gnu-gcc
+            cxx: aarch64-linux-gnu-g++
           # Windows uses the pure-Go resolver path.
           - goos: windows
             goarch: amd64
@@ -46,7 +47,7 @@ jobs:
         if: matrix.cc == 'aarch64-linux-gnu-gcc'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
 
       - uses: actions/setup-go@v5
         with:
@@ -60,6 +61,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: ${{ matrix.cgo }}
           CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
           VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('dev-{0}', github.sha) }}
         run: |
           set -euo pipefail
